@@ -13,7 +13,10 @@ jobs:
           java-version: '8'
       - name: Unzip
         run: |
-          unzip -o Nebula-1.12.2.zip -d tmp
+          ZIP=$(find . -iname '*.zip' | head -n 1)
+          if [ -z "$ZIP" ]; then echo "В репозитории нет ни одного zip. Вот что в нём лежит:"; find . -not -path './.git*' | head -n 60; exit 1; fi
+          echo "Найден архив: $ZIP"
+          unzip -o "$ZIP" -d tmp
           DIR=$(dirname "$(find tmp -name build.gradle | head -n 1)")
           cp -r "$DIR/src" "$DIR/build.gradle" "$DIR/gradle.properties" .
           sed -i 's/mc\.gameDir/mc.mcDataDir/' src/main/java/nebula/Nebula.java
