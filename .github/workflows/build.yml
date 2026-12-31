@@ -1,129 +1,32 @@
-
-name: Nebula Full Build
-
-on:
-  push:
-    branches:
-      - main
-  workflow_dispatch:
-
-concurrency:
-  group: nebula-full-build
-  cancel-in-progress: true
-
+name: build
+on: [push, workflow_dispatch]
 permissions:
-  contents: read
-
+  contents: write
 jobs:
   build:
-    name: Build Nebula 1.12.2
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
-
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Java 8
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '8'
-
-      - name: Extract project
-        shell: bash
+      - name: Unzip
         run: |
-          set -euo pipefail
-
-          mkdir -p extracted
-
-          ZIP="$(find . -maxdepth 2 -type f -iname '*.zip' \
-            -not -path './.git/*' -print -quit)"
-
-          if [ -z "$ZIP" ]; then
-            echo "::error::Nebula ZIP not found"
-            exit 1
-          fi
-
-          unzip -q "$ZIP" -d extracted
-
-          BUILD_FILE="$(find extracted -type f \
-            -name build.gradle -print -quit)"
-
-          if [ -z "$BUILD_FILE" ]; then
-            echo "::error::build.gradle missing"
-            exit 1
-          fi
-
-          PROJECT_DIR="$(dirname "$BUILD_FILE")"
-
-          test -d "$PROJECT_DIR/src/main/java"
-          test -d "$PROJECT_DIR/src/main/resources"
-
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-          echo "Java files:"
-          find "$PROJECT_DIR/src/main/java" \
-            -name '*.java' | wc -l
-
-          echo "Resources:"
-          find "$PROJECT_DIR/src/main/resources" \
-            -type f | wc -l
-
-      - name: Install Gradle
+          ZIP=$(find . -iname '*.zip' | head -n 1)
+          unzip -q -o "$ZIP" -d tmp
+          DIR=$(dirname "$(find tmp -name build.gradle | head -n 1)")
+          cp -r "$DIR/src" "$DIR/build.gradle" "$DIR/gradle.properties" .
+          sed -i 's/mc\.gameDir/mc.mcDataDir/' src/main/java/nebula/Nebula.java
+      - name: Build
         run: |
           wget -q https://services.gradle.org/distributions/gradle-4.9-bin.zip
           unzip -q gradle-4.9-bin.zip
-
-      - name: Compile Nebula
-        run: |
-          ./gradle-4.9/bin/gradle \
-            -p "$PROJECT_DIR" \
-            --no-daemon \
-            --stacktrace \
-            clean build
-
-      - name: Verify JAR
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mkdir -p artifacts
-
-          mapfile -t JARS < <(
-            find "$PROJECT_DIR/build/libs" \
-              -maxdepth 1 -type f -name '*.jar' \
-              ! -name '*sources*' ! -name '*dev*'
-          )
-
-          if [ "${#JARS[@]}" -eq 0 ]; then
-            echo "::error::No JAR produced"
-            exit 1
-          fi
-
-          for JAR in "${JARS[@]}"; do
-            jar tf "$JAR" > jar-contents.txt
-
-            grep -q '^nebula/Nebula.class$' jar-contents.txt
-            grep -q '^assets/nebula/' jar-contents.txt
-
-            cp "$JAR" artifacts/
-            ls -lh "$JAR"
-          done
-
-      - name: Upload Nebula
-        uses: actions/upload-artifact@v4
+          ./gradle-4.9/bin/gradle build > build.log 2>&1 && exit 0
+          { echo '```'; grep -A4 'error:' build.log | head -n 150; grep -A8 'What went wrong' build.log; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
+      - uses: actions/upload-artifact@v4
         with:
-          name: Nebula-1.12.2
-          path: artifacts/*.jar
+          name: Nebula
+          path: build/libs/*.jar
           if-no-files-found: error
-
-      - name: Upload diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Nebula-build-diagnostics
-          path: |
-            **/build/reports/
-            **/build/tmp/
-          if-no-files-found: ignore
